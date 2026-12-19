@@ -1,0 +1,2 @@
+Retro notes - side project
+Things went OK this sprint. Someone should set up CI before we ship. The landing page copy needs rewriting. We talked about maybe adding dark mode but nobody committed. Deployment keeps failing on the staging server, needs sorting out ASAP. Ideas: newsletter, referral links.

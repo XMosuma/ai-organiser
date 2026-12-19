@@ -1,0 +1,9 @@
+{
+  "name": "ai-organiser",
+  "version": "1.0.0",
+  "description": "Paste messy notes, get a summary and action items, and see what to do today.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

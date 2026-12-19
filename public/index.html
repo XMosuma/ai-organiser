@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Organiser</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#5d6b78;--line:#d5dce3;--accent:#0f6b6b;--hot:#b3361b;--warn:#a86a00;--ok:#3a7d44}
+@media (prefers-color-scheme:dark){:root{--bg:#121a21;--card:#1a242d;--ink:#e6edf3;--mute:#93a2b0;--line:#2c3945;--accent:#4fb3b3;--hot:#ff8a70;--warn:#e0a84a;--ok:#7bc486}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:24px}
+h1{font:600 28px/1.2 Georgia,"Times New Roman",serif;margin:0}
+h2{font:600 19px/1.3 Georgia,serif;margin:0 0 10px}
+p.sub{margin:4px 0 0;color:var(--mute)}
+section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:18px}
+textarea,input,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:4px;padding:8px}
+textarea{width:100%;min-height:140px;resize:vertical}
+button{font:inherit;cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:4px;padding:8px 14px}
+button.ghost{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.msg{margin-top:10px;color:var(--mute)} .err{color:var(--hot)}
+.focus{border-left:5px solid var(--accent)}
+.task{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line)}
+.task:first-of-type{border-top:0}
+.task.done .t{text-decoration:line-through;color:var(--mute)}
+.meta{grid-column:2;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:14px;color:var(--mute)}
+.meta input{padding:3px 6px;font-size:14px;width:150px}
+.tag{border:1px solid currentColor;border-radius:3px;padding:0 6px;font-size:13px}
+.high{color:var(--hot)} .medium{color:var(--warn)} .low{color:var(--mute)} .overdue{color:var(--hot);font-weight:600}
+.missing{color:var(--warn)}
+.proj{margin:18px 0 2px;font-weight:600}
+.summary{background:var(--bg);border-radius:4px;padding:10px 12px;margin-top:12px}
+.why{font-size:14px;color:var(--mute)}
+pre{white-space:pre-wrap;font:inherit;margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>AI Organiser</h1><p class="sub">Paste messy notes. Get a summary, action items, and a short list of what to do today.</p></header>
+
+  <section aria-labelledby="h-add">
+    <h2 id="h-add">Add notes</h2>
+    <label for="notes" class="why">Meeting notes, a voice-note transcript, or any rough text</label>
+    <textarea id="notes" placeholder="e.g. Call with Thabo: he'll send the contract by Friday. I need to book the venue..."></textarea>
+    <div class="row"><button id="go">Find action items</button><span id="status" class="msg" role="status"></span></div>
+    <div id="result"></div>
+  </section>
+
+  <section class="focus" aria-labelledby="h-focus">
+    <h2 id="h-focus">Do today</h2>
+    <p class="why">Ranked by priority and how close the due date is. Overdue comes first.</p>
+    <div id="focus"></div>
+  </section>
+
+  <section aria-labelledby="h-all">
+    <h2 id="h-all">All action items</h2>
+    <div class="row" style="margin-top:0">
+      <label>Show <select id="filter"><option value="open">Open</option><option value="all">All</option><option value="done">Done</option></select></label>
+      <label>Owner <select id="ownerf"><option value="">Anyone</option></select></label>
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <section aria-labelledby="h-ask">
+    <h2 id="h-ask">Ask your notes</h2>
+    <div class="row" style="margin-top:0"><input id="q" style="flex:1;min-width:220px" aria-label="Question" placeholder="What did I promise Thabo?"><button id="askbtn" class="ghost">Ask</button></div>
+    <pre id="answer" class="msg" role="status"></pre>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S = { notes: [], tasks: [], today: new Date().toISOString().slice(0, 10) };
+
+async function api(url, method = 'GET', data) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+async function refresh() { S = await api('/api/state'); render(); }
+
+const PR = { high: 3, medium: 2, low: 1 };
+const days = d => Math.round((Date.parse(d) - Date.parse(S.today)) / 864e5);
+function score(t) {
+  let s = PR[t.priority] * 10;
+  if (t.due) { const n = days(t.due); s += n < 0 ? 40 : n === 0 ? 30 : n <= 3 ? 15 : n <= 7 ? 5 : 0; }
+  return s;
+}
+function dueLabel(t) {
+  if (!t.due) return '<span class="missing">no due date</span>';
+  const n = days(t.due);
+  return n < 0 ? `<span class="overdue">overdue by ${-n} day${n === -1 ? '' : 's'}</span>` : n === 0 ? '<strong>due today</strong>' : n === 1 ? 'due tomorrow' : `due ${esc(t.due)}`;
+}
+function taskHtml(t, edit) {
+  return `<div class="task ${t.done ? 'done' : ''}">
+    <input type="checkbox" aria-label="Mark done" ${t.done ? 'checked' : ''} data-done="${t.id}">
+    <div class="t">${esc(t.title)}</div>
+    <div class="meta">
+      <span class="tag ${t.priority}">${t.priority}</span>${dueLabel(t)}
+      ${edit ? `<input aria-label="Owner" placeholder="owner?" value="${esc(t.owner || '')}" data-owner="${t.id}"><input type="date" aria-label="Due date" value="${esc(t.due || '')}" data-due="${t.id}">`
+             : `<span class="${t.owner ? '' : 'missing'}">${t.owner ? esc(t.owner) : 'no owner'}</span>`}
+      ${edit ? `<button class="ghost" style="padding:2px 8px" data-del="${t.id}">Delete</button>` : ''}
+    </div>
+    ${t.reason && !t.done ? `<div class="meta why">${esc(t.reason)}</div>` : ''}
+  </div>`;
+}
+function render() {
+  const open = S.tasks.filter(t => !t.done);
+  const top = [...open].sort((a, b) => score(b) - score(a)).slice(0, 5);
+  $('#focus').innerHTML = top.length ? top.map(t => taskHtml(t, false)).join('') : '<p class="msg">Nothing open. Add notes to get started.</p>';
+
+  const owners = [...new Set(S.tasks.map(t => t.owner).filter(Boolean))];
+  const cur = $('#ownerf').value;
+  $('#ownerf').innerHTML = '<option value="">Anyone</option>' + owners.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('');
+  const f = $('#filter').value, of = $('#ownerf').value;
+  const list = S.tasks.filter(t => (f === 'all' || (f === 'done') === t.done) && (!of || t.owner === of));
+  const groups = {};
+  list.forEach(t => (groups[t.project || 'No project'] ||= []).push(t));
+  $('#list').innerHTML = list.length
+    ? Object.entries(groups).map(([p, ts]) => `<div class="proj">${esc(p)}</div>` + ts.sort((a, b) => score(b) - score(a)).map(t => taskHtml(t, true)).join('')).join('')
+    : '<p class="msg">No items match.</p>';
+}
+$('#filter').onchange = $('#ownerf').onchange = render;
+
+document.addEventListener('change', async e => {
+  const d = e.target.dataset;
+  try {
+    if (d.done) await api('/api/tasks/' + d.done, 'PATCH', { done: e.target.checked });
+    else if (d.owner) await api('/api/tasks/' + d.owner, 'PATCH', { owner: e.target.value });
+    else if (d.due) await api('/api/tasks/' + d.due, 'PATCH', { due: e.target.value || null });
+    else return;
+    refresh();
+  } catch (err) { $('#status').textContent = err.message; $('#status').className = 'msg err'; }
+});
+document.addEventListener('click', async e => {
+  const id = e.target.dataset.del;
+  if (id && confirm('Delete this action item?')) { await api('/api/tasks/' + id, 'DELETE'); refresh(); }
+});
+
+$('#go').onclick = async () => {
+  const b = $('#go'), st = $('#status');
+  b.disabled = true; st.className = 'msg'; st.textContent = 'Reading your notes...';
+  try {
+    const { note, added } = await api('/api/notes', 'POST', { text: $('#notes').value });
+    $('#result').innerHTML = `<div class="summary"><strong>Summary</strong><p style="margin:4px 0 0">${esc(note.summary)}</p><p class="why" style="margin:6px 0 0">${added ? `Added ${added} action item${added === 1 ? '' : 's'}${note.project ? ' to ' + esc(note.project) : ''}. Items marked "no owner" or "no due date" were not stated in your notes: fill them in below.` : 'No new action items found in these notes.'}</p></div>`;
+    st.textContent = ''; $('#notes').value = ''; await refresh();
+  } catch (err) { st.textContent = err.message; st.className = 'msg err'; }
+  b.disabled = false;
+};
+$('#askbtn').onclick = async () => {
+  const q = $('#q').value.trim(); if (!q) return;
+  const a = $('#answer'); a.className = 'msg'; a.textContent = 'Looking through your notes...'; $('#askbtn').disabled = true;
+  try { a.textContent = (await api('/api/ask', 'POST', { question: q })).answer; }
+  catch (err) { a.textContent = err.message; a.className = 'msg err'; }
+  $('#askbtn').disabled = false;
+};
+$('#q').onkeydown = e => { if (e.key === 'Enter') $('#askbtn').click(); };
+refresh();
+</script>
+</body>
+</html>
