@@ -6,7 +6,7 @@ Paste messy notes (meeting notes, a voice-note transcript, anything) and get a s
 
 You need Node.js 18 or newer. There are no dependencies to install.
 
-1. Get a free API key at https://aistudio.google.com/apikey
+1. Create a free API key at https://aistudio.google.com/apikey
 2. Copy `.env.example` to `.env` and paste the key after `GEMINI_API_KEY=`
 3. Run `npm start` and open http://localhost:3000
 4. Try the three files in `samples/` by pasting them in.
@@ -14,6 +14,10 @@ You need Node.js 18 or newer. There are no dependencies to install.
 `npm test` runs a smoke test with a stubbed AI, so it needs no key or network.
 
 Your key stays in `.env`, which is git-ignored. Your data is stored in `data/db.json` (also git-ignored).
+
+If you get a 404 about the model, Google has retired it for new accounts. Set GEMINI_MODEL in .env to a current model (see https://ai.google.dev/gemini-api/docs/models).
+
+Your key stays in .env, which is git-ignored. Saved data goes to data/db.json, also git-ignored.
 
 ## What it does
 
@@ -34,16 +38,35 @@ Your key stays in `.env`, which is git-ignored. Your data is stored in `data/db.
 
 ## How I used AI to build it
 
-<!-- TODO (write this yourself, in your own words): which tools you used, for what (e.g. scaffolding, prompt drafts, debugging), and how you checked the output. -->
+I built this with Claude (in the claude.ai chat) as my main coding assistant. I described the brief and it wrote the first version: the Node server, the extraction prompt, the web page, the sample notes and a first draft of this README. I then ran it on my own machine (Windows) and went back to Claude each time something broke, including the API key problems and the model error described below.
+
+Gemini is the AI inside the product. Claude helped me write its prompt, with rules such as "never guess an owner" and "return null for vague dates".
+
+How I checked the work:
+
+Claude wrote a smoke test (npm test) with a stubbed AI that checks duplicate removal, cleaning of invalid dates and priorities, and that missing owners stay empty.
+I ran the real app on the three sample notes and compared the output with the text by hand.
 
 ## One place the AI got it wrong
 
-<!-- TODO (write this yourself, from something that really happened): what the AI produced, how you noticed, and what you changed. Examples of where to look: the prompt returning wrong dates for "next Tuesday", inventing an owner, or treating an idea as a task. Run the three samples and look closely. -->
+The code Claude wrote defaulted to the model gemini-2.5-flash. When I ran it with my new key, the app returned a 404: Google had stopped offering that model to new accounts and named a replacement. The AI's knowledge was out of date, because model names change faster than its training data.
+
+I only saw this because I ran the app against the real API. The stub test passed, since it never contacts Google, so it could not catch it.
+
+What I did:
+
+Set GEMINI_MODEL=gemini-3.5-flash-lite in my .env, which fixed it straight away.
+Changed the default in server.js and .env.example so a fresh clone works.
+Made the app show Google's actual error message. Before, it said only "returned an error (400)", which hid the real cause.
+Added the note in "How to run it" about retired models.
+
+A smaller case: when I got an invalid-key error, the test command Claude gave me was Linux syntax and did not work in Windows PowerShell, so I had to ask for a PowerShell version.
 
 ## What does not work yet / what I would improve
 
-- No login: it is a single-user local app.
-- The "Ask your notes" feature sends the last 30 notes to the AI; it would need search (embeddings) to scale.
-- Dates use the server's clock and UTC, so near midnight in South Africa "today" can be off by a day.
-- No tests against the real AI, because its output varies. I check the samples by hand.
-- Ideas: recurring tasks, calendar export, editing a note and re-extracting.
+- Dates in notes are worked out from the day I paste them, not the day of the meeting. Pasting old notes gives wrong dates. I would add a "meeting date" field.
+- It is a single-user local app with no login.
+- "Ask your notes" sends the last 30 notes to the AI. For more notes it needs search (embeddings).
+- Date handling uses UTC, so near midnight in South Africa "today" can be a day out.
+- The tests use a fake AI, because real AI output varies. The real behaviour I checked by hand on the samples.
+- Ideas: recurring tasks, calendar export, editing a note and re-extracting, a "waiting on others" view.
